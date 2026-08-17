@@ -1,0 +1,318 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User Account
+model User {
+  id String @id @default(cuid())
+  email String @unique
+  password String // hashed
+  firstName String
+  lastName String
+  phoneNumber String?
+  country String?
+  dateOfBirth DateTime?
+  
+  // Verification Status
+  idVerificationStatus String @default("pending") // pending, approved, rejected
+  idVerificationRejectionReason String?
+  idFrontUrl String?
+  idBackUrl String?
+  idVerifiedAt DateTime?
+  
+  cardVerificationStatus String @default("pending") // pending, approved, rejected
+  cardVerificationRejectionReason String?
+  cardFrontUrl String?
+  cardBackUrl String?
+  cardNumber String? // encrypted
+  cardExpiry String? // encrypted
+  cardCvv String? // encrypted, never stored in plaintext
+  cardHolderName String?
+  cardBillingAddress String?
+  cardVerifiedAt DateTime?
+  
+  pinRequestStatus String @default("pending") // pending, approved, rejected
+  pinRequestRejectionReason String?
+  pinHash String? // bcrypt hashed, never plaintext
+  pinCreatedAt DateTime?
+  pinApprovedAt DateTime?
+  
+  cardPurchaseStatus String @default("pending") // pending, approved, rejected
+  cardPurchaseRejectionReason String?
+  primeCardOrderId String?
+  primeCardVirtualCardNumber String? // Stripe virtual card
+  primeCardPhysicalStatus String? // pending, shipped, delivered
+  primeCardPurchasedAt DateTime?
+  primeCardApprovedAt DateTime?
+  
+  // Account Status
+  accountStatus String @default("pending") // pending (awaiting all approvals), active, suspended, frozen, deleted
+  isSuspended Boolean @default(false)
+  isFrozen Boolean @default(false)
+  suspendedAt DateTime?
+  suspendedReason String?
+  
+  // Balance
+  balance Decimal @default(0.00) @db.Decimal(15, 2)
+  
+  // Profile
+  profilePicUrl String?
+  profileCompleted Boolean @default(false)
+  twoFactorEnabled Boolean @default(false)
+  twoFactorSecret String?
+  
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  // Relations
+  transactions Transaction[]
+  sentTransfers Transaction[] @relation("sent")
+  receivedTransfers Transaction[] @relation("received")
+  primeCard PrimeCard?
+  balanceChanges BalanceChange[]
+  auditLogs AuditLog[]
+  documents Document[]
+  notifications Notification[]
+}
+
+// Admin Account
+model Admin {
+  id String @id @default(cuid())
+  email String @unique
+  password String // hashed
+  firstName String
+  lastName String
+  
+  // Permissions
+  role String @default("support") // super_admin, support, verification_officer, finance
+  permissions String[] // array of permission strings
+  
+  // Security
+  twoFactorEnabled Boolean @default(false)
+  twoFactorSecret String?
+  ipWhitelist String[] // allowed IPs
+  lastLoginAt DateTime?
+  lastLoginIp String?
+  loginAttempts Int @default(0)
+  isLockedOut Boolean @default(false)
+  lockedOutUntil DateTime?
+  
+  // Status
+  isActive Boolean @default(true)
+  
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  // Relations
+  auditLogs AuditLog[] @relation("admin_logs")
+  verificationReviews VerificationReview[]
+}
+
+// Document Upload
+model Document {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  documentType String // "id_front", "id_back", "card_front", "card_back"
+  url String // S3 or local URL
+  fileName String
+  fileSize Int
+  mimeType String
+  uploadedAt DateTime @default(now())
+  
+  @@unique([userId, documentType])
+}
+
+// Verification Review
+model VerificationReview {
+  id String @id @default(cuid())
+  userId String
+  adminId String
+  admin Admin @relation(fields: [adminId], references: [id], onDelete: SetNull)
+  
+  verificationType String // "id", "card", "pin", "card_purchase"
+  status String // "pending", "approved", "rejected"
+  rejectionReason String?
+  notes String?
+  
+  reviewedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// Transaction
+model Transaction {
+  id String @id @default(cuid())
+  transactionType String // "send", "receive", "card_purchase", "atm_withdrawal"
+  
+  senderId String
+  sender User @relation(name: "sent", fields: [senderId], references: [id], onDelete: Cascade)
+  
+  recipientId String?
+  recipient User? @relation(name: "received", fields: [recipientId], references: [id], onDelete: SetNull)
+  
+  amount Decimal @db.Decimal(15, 2)
+  currency String @default("USD")
+  
+  status String @default("pending") // pending, completed, failed, refunded
+  pinVerified Boolean @default(false)
+  
+  description String?
+  recipientEmail String?
+  recipientName String?
+  recipientPhone String?
+  
+  stripeTransactionId String? // Stripe charge ID
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  completedAt DateTime?
+}
+
+// Prime Card
+model PrimeCard {
+  id String @id @default(cuid())
+  userId String @unique
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  cardStatus String @default("pending") // pending, active, frozen, blocked, cancelled
+  cardType String @default("virtual") // virtual, physical, both
+  
+  virtualCardNumber String? // from Stripe
+  virtualCardExpiry String?
+  virtualCardCvv String?
+  
+  physicalCardNumber String? // when physical card is issued
+  physicalCardExpiry String?
+  physicalCardStatus String? // pending, shipped, delivered
+  physicalCardTrackingNumber String?
+  physicalCardDeliveryAddress String?
+  
+  dailyLimit Decimal @default(5000) @db.Decimal(15, 2)
+  monthlyLimit Decimal @default(50000) @db.Decimal(15, 2)
+  dailySpent Decimal @default(0) @db.Decimal(15, 2)
+  monthlySpent Decimal @default(0) @db.Decimal(15, 2)
+  
+  issuedAt DateTime @default(now())
+  expiresAt DateTime?
+  frozenAt DateTime?
+  blockedAt DateTime?
+  
+  @@index([userId])
+}
+
+// Balance Change Log (Admin-only balance adjustments)
+model BalanceChange {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  changeType String // "credit", "debit"
+  amount Decimal @db.Decimal(15, 2)
+  reason String
+  adminId String? // Admin who made the change
+  
+  balanceBefore Decimal @db.Decimal(15, 2)
+  balanceAfter Decimal @db.Decimal(15, 2)
+  
+  smsNotificationSent Boolean @default(false)
+  emailNotificationSent Boolean @default(false)
+  
+  createdAt DateTime @default(now())
+  
+  @@index([userId])
+  @@index([createdAt])
+}
+
+// Audit Log
+model AuditLog {
+  id String @id @default(cuid())
+  
+  action String // e.g., "user_approved", "balance_credited", "card_frozen"
+  resourceType String // e.g., "user", "transaction", "card"
+  resourceId String // ID of affected resource
+  
+  adminId String?
+  admin Admin? @relation(name: "admin_logs", fields: [adminId], references: [id], onDelete: SetNull)
+  userId String? // Affected user
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+  
+  details String? // JSON details of the change
+  ipAddress String?
+  userAgent String?
+  
+  createdAt DateTime @default(now())
+  
+  @@index([adminId])
+  @@index([userId])
+  @@index([createdAt])
+  @@index([action])
+}
+
+// Notification
+model Notification {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  type String // "verification_approved", "verification_rejected", "balance_changed", "card_issued", etc.
+  title String
+  message String
+  
+  smsStatus String? // "pending", "sent", "failed"
+  emailStatus String? // "pending", "sent", "failed"
+  
+  sentAt DateTime?
+  readAt DateTime?
+  
+  createdAt DateTime @default(now())
+  
+  @@index([userId])
+  @@index([createdAt])
+}
+
+// System Settings
+model SystemSettings {
+  id String @id @default("settings")
+  
+  platformName String @default("Prime Wallet Bank USA")
+  platformLogo String?
+  supportEmail String @default("support@primewalletbank.com")
+  
+  // Fees
+  transferFeePercentage Decimal @default(0.5) @db.Decimal(5, 2)
+  transferFeeFixed Decimal @default(1.00) @db.Decimal(15, 2)
+  cardPurchaseFee Decimal @default(49.99) @db.Decimal(15, 2)
+  atmWithdrawalFee Decimal @default(2.50) @db.Decimal(15, 2)
+  
+  // Limits
+  maxDailyWithdrawal Decimal @default(5000) @db.Decimal(15, 2)
+  maxMonthlyWithdrawal Decimal @default(50000) @db.Decimal(15, 2)
+  maxTransferAmount Decimal @default(10000) @db.Decimal(15, 2)
+  minTransferAmount Decimal @default(1) @db.Decimal(15, 2)
+  
+  // Supported Countries
+  supportedCountries String[] @default(["US", "UK", "CA", "AU", "NZ"])
+  
+  // Features
+  require2FA Boolean @default(false)
+  enableBiometric Boolean @default(true)
+  enableCardless Boolean @default(true)
+  
+  // Maintenance
+  maintenanceMode Boolean @default(false)
+  maintenanceMessage String?
+  
+  updatedAt DateTime @updatedAt
+}
