@@ -1,0 +1,34 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: prime_user
+      POSTGRES_PASSWORD: prime_password
+      POSTGRES_DB: prime_wallet_db
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql://prime_user:prime_password@db:5432/prime_wallet_db
+      JWT_SECRET: your_jwt_secret_here
+      ADMIN_JWT_SECRET: your_admin_jwt_secret_here
+      STRIPE_SECRET_KEY: sk_test_your_key
+      TWILIO_ACCOUNT_SID: your_twilio_sid
+      TWILIO_AUTH_TOKEN: your_twilio_token
+      SENDGRID_API_KEY: your_sendgrid_key
+      PORT: 4000
+    ports:
+      - '4000:4000'
+    depends_on:
+      - db
+    volumes:
+      - ./backend:/app
+
+volumes:
+  postgres_data:
